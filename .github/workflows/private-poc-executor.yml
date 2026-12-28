@@ -1,0 +1,110 @@
+name: Private PoC executor
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/private-poc-executor.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  execute:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: chainlink_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d chainlink_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      CL_DATABASE_URL: postgres://postgres:postgres@localhost:5432/chainlink_test?sslmode=disable
+      POC_TOKEN: ${{ secrets.PRIVATE_POC_TOKEN }}
+      POC_CONFIG: ${{ secrets.PRIVATE_POC_CONFIG }}
+    steps:
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+
+      - name: Execute private PoC and store output privately
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+
+          if [[ -z "$POC_TOKEN" || -z "$POC_CONFIG" ]]; then
+            echo "Missing required repository secrets; no private source was fetched."
+            exit 2
+          fi
+
+          echo "::add-mask::$POC_TOKEN"
+          echo "::add-mask::$POC_CONFIG"
+
+          REPO="$(jq -r '.repo' <<<"$POC_CONFIG")"
+          REF="$(jq -r '.ref' <<<"$POC_CONFIG")"
+          SOURCE_FILE="$(jq -r '.source_file' <<<"$POC_CONFIG")"
+          DEP_REPO="$(jq -r '.dependency_repo' <<<"$POC_CONFIG")"
+          DEP_COMMIT="$(jq -r '.dependency_commit' <<<"$POC_CONFIG")"
+          DEST_FILE="$(jq -r '.destination_file' <<<"$POC_CONFIG")"
+          TEST_PACKAGE="$(jq -r '.test_package' <<<"$POC_CONFIG")"
+          TEST_NAME="$(jq -r '.test_name' <<<"$POC_CONFIG")"
+          RESULT_DIR="$(jq -r '.result_dir' <<<"$POC_CONFIG")"
+
+          for value in "$REPO" "$REF" "$SOURCE_FILE" "$DEP_REPO" "$DEP_COMMIT" "$DEST_FILE" "$TEST_PACKAGE" "$TEST_NAME" "$RESULT_DIR"; do
+            echo "::add-mask::$value"
+          done
+
+          if [[ -z "$REPO" || -z "$REF" || -z "$SOURCE_FILE" || -z "$DEP_REPO" || -z "$DEP_COMMIT" || -z "$DEST_FILE" || -z "$TEST_PACKAGE" || -z "$TEST_NAME" || -z "$RESULT_DIR" ]]; then
+            echo "Private executor configuration is incomplete."
+            exit 2
+          fi
+
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$POC_TOKEN" | base64 -w0)"
+
+          git clone --depth 1 --branch "$REF" "https://github.com/$REPO.git" /tmp/private-source >/dev/null 2>&1
+          git clone "$DEP_REPO" /tmp/chainlink-evm >/dev/null 2>&1
+          git -C /tmp/chainlink-evm checkout "$DEP_COMMIT" >/dev/null 2>&1
+
+          mkdir -p "/tmp/chainlink-evm/$(dirname "$DEST_FILE")"
+          cp "/tmp/private-source/$SOURCE_FILE" "/tmp/chainlink-evm/$DEST_FILE"
+
+          set +e
+          (cd /tmp/chainlink-evm && go test -count=1 "$TEST_PACKAGE" -run "^$TEST_NAME$") >/tmp/private-poc-test.log 2>&1
+          TEST_EXIT=$?
+          set -e
+
+          mkdir -p "/tmp/private-source/$RESULT_DIR"
+          cp /tmp/private-poc-test.log "/tmp/private-source/$RESULT_DIR/latest.log"
+          {
+            echo "result=$([[ "$TEST_EXIT" -eq 0 ]] && echo PASS || echo FAIL)"
+            echo "exit_code=$TEST_EXIT"
+            echo "recorded_at_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "runner=GitHub-hosted ubuntu-24.04"
+            echo "dependency_commit=$DEP_COMMIT"
+          } >"/tmp/private-source/$RESULT_DIR/latest-result.txt"
+
+          git -C /tmp/private-source config user.name "github-actions[bot]"
+          git -C /tmp/private-source config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C /tmp/private-source add "$RESULT_DIR/latest.log" "$RESULT_DIR/latest-result.txt"
+          git -C /tmp/private-source commit -m "Record private PoC execution result" >/dev/null 2>&1
+          git -C /tmp/private-source push origin "HEAD:$REF" >/dev/null 2>&1
+
+          if [[ "$TEST_EXIT" -eq 0 ]]; then
+            echo "PRIVATE_POC_RESULT=PASS; full test output committed to the private repository."
+          else
+            echo "PRIVATE_POC_RESULT=FAIL; full test output committed to the private repository."
+            exit "$TEST_EXIT"
+          fi
