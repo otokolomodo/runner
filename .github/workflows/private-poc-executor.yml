@@ -74,18 +74,28 @@ jobs:
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$POC_TOKEN" | base64 -w0)"
 
+          echo "POC_STAGE=private_source_clone"
           if ! git clone --depth 1 --branch "$REF" "https://github.com/$REPO.git" /tmp/private-source >/tmp/private-clone.log 2>&1; then
-            echo "SOURCE_CLONE_FAILED: check PRIVATE_POC_TOKEN access to the configured private repository, repository name, and branch."
+            if grep -Eqi 'authentication failed|invalid username or password|permission denied|403' /tmp/private-clone.log; then
+              echo "POC_FAILURE=PRIVATE_REPO_AUTH_OR_PERMISSION"
+            elif grep -Eqi 'repository not found|could not read from remote repository|not found' /tmp/private-clone.log; then
+              echo "POC_FAILURE=PRIVATE_REPO_OR_BRANCH_NOT_FOUND"
+            else
+              echo "POC_FAILURE=PRIVATE_SOURCE_CLONE_OTHER"
+            fi
             exit 128
           fi
+          echo "POC_STAGE=dependency_clone"
           if ! git clone "$DEP_REPO" /tmp/chainlink-evm >/tmp/dependency-clone.log 2>&1; then
-            echo "DEPENDENCY_CLONE_FAILED: public dependency repository could not be cloned."
+            echo "POC_FAILURE=PUBLIC_DEPENDENCY_CLONE"
             exit 128
           fi
+          echo "POC_STAGE=dependency_checkout"
           if ! git -C /tmp/chainlink-evm checkout "$DEP_COMMIT" >/tmp/dependency-checkout.log 2>&1; then
-            echo "DEPENDENCY_CHECKOUT_FAILED: configured dependency commit was not found."
+            echo "POC_FAILURE=DEPENDENCY_COMMIT_NOT_FOUND"
             exit 128
           fi
+          echo "POC_STAGE=go_test"
 
           mkdir -p "/tmp/chainlink-evm/$(dirname "$DEST_FILE")"
           cp "/tmp/private-source/$SOURCE_FILE" "/tmp/chainlink-evm/$DEST_FILE"
