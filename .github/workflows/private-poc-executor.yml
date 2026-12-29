@@ -95,6 +95,24 @@ jobs:
             echo "POC_FAILURE=DEPENDENCY_COMMIT_NOT_FOUND"
             exit 128
           fi
+          echo "POC_STAGE=database_migrations"
+          if ! git clone --filter=blob:none --no-checkout https://github.com/smartcontractkit/chainlink.git /tmp/chainlink-core >/tmp/chainlink-core-clone.log 2>&1; then
+            echo "POC_FAILURE=CHAINLINK_CORE_CLONE"
+            tail -n 20 /tmp/chainlink-core-clone.log
+            exit 128
+          fi
+          if ! git -C /tmp/chainlink-core fetch --depth 1 origin e905be7191cdbb6842653b8cf1d39d4f17d00e56 >/tmp/chainlink-core-fetch.log 2>&1; then
+            echo "POC_FAILURE=CHAINLINK_CORE_COMMIT_FETCH"
+            tail -n 20 /tmp/chainlink-core-fetch.log
+            exit 128
+          fi
+          git -C /tmp/chainlink-core checkout --detach FETCH_HEAD
+          if ! (cd /tmp/chainlink-core && go run ./core/store/cmd/preparetest) >/tmp/database-migration.log 2>&1; then
+            echo "POC_FAILURE=DATABASE_MIGRATION"
+            tail -n 80 /tmp/database-migration.log
+            exit 1
+          fi
+
           echo "POC_STAGE=go_test"
 
           mkdir -p "/tmp/chainlink-evm/$(dirname "$DEST_FILE")"
