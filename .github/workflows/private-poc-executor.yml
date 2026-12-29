@@ -74,9 +74,18 @@ jobs:
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$POC_TOKEN" | base64 -w0)"
 
-          git clone --depth 1 --branch "$REF" "https://github.com/$REPO.git" /tmp/private-source >/dev/null 2>&1
-          git clone "$DEP_REPO" /tmp/chainlink-evm >/dev/null 2>&1
-          git -C /tmp/chainlink-evm checkout "$DEP_COMMIT" >/dev/null 2>&1
+          if ! git clone --depth 1 --branch "$REF" "https://github.com/$REPO.git" /tmp/private-source >/tmp/private-clone.log 2>&1; then
+            echo "SOURCE_CLONE_FAILED: check PRIVATE_POC_TOKEN access to the configured private repository, repository name, and branch."
+            exit 128
+          fi
+          if ! git clone "$DEP_REPO" /tmp/chainlink-evm >/tmp/dependency-clone.log 2>&1; then
+            echo "DEPENDENCY_CLONE_FAILED: public dependency repository could not be cloned."
+            exit 128
+          fi
+          if ! git -C /tmp/chainlink-evm checkout "$DEP_COMMIT" >/tmp/dependency-checkout.log 2>&1; then
+            echo "DEPENDENCY_CHECKOUT_FAILED: configured dependency commit was not found."
+            exit 128
+          fi
 
           mkdir -p "/tmp/chainlink-evm/$(dirname "$DEST_FILE")"
           cp "/tmp/private-source/$SOURCE_FILE" "/tmp/chainlink-evm/$DEST_FILE"
