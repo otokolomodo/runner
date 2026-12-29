@@ -105,6 +105,7 @@ jobs:
           TEST_EXIT=$?
           set -e
 
+          echo "POC_STAGE=store_private_result"
           mkdir -p "/tmp/private-source/$RESULT_DIR"
           cp /tmp/private-poc-test.log "/tmp/private-source/$RESULT_DIR/latest.log"
           {
@@ -118,8 +119,17 @@ jobs:
           git -C /tmp/private-source config user.name "github-actions[bot]"
           git -C /tmp/private-source config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git -C /tmp/private-source add "$RESULT_DIR/latest.log" "$RESULT_DIR/latest-result.txt"
-          git -C /tmp/private-source commit -m "Record private PoC execution result" >/dev/null 2>&1
-          git -C /tmp/private-source push origin "HEAD:$REF" >/dev/null 2>&1
+          echo "POC_STAGE=commit_private_result"
+          if ! git -C /tmp/private-source commit -m "Record private PoC execution result" >/dev/null 2>&1; then
+            echo "POC_FAILURE=PRIVATE_RESULT_COMMIT_FAILED"
+            exit 1
+          fi
+          echo "POC_STAGE=push_private_result"
+          if ! git -C /tmp/private-source push origin "HEAD:$REF" >/dev/null 2>&1; then
+            echo "POC_FAILURE=PRIVATE_RESULT_PUSH_FAILED"
+            exit 1
+          fi
+          echo "POC_TEST_EXIT=$TEST_EXIT"
 
           if [[ "$TEST_EXIT" -eq 0 ]]; then
             echo "PRIVATE_POC_RESULT=PASS; full test output committed to the private repository."
