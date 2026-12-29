@@ -105,6 +105,11 @@ jobs:
           TEST_EXIT=$?
           set -e
           echo "POC_TEST_EXIT=$TEST_EXIT"
+          if [[ "$TEST_EXIT" -ne 0 ]]; then
+            echo "POC_TEST_DIAGNOSTIC_BEGIN"
+            tail -n 100 /tmp/private-poc-test.log
+            echo "POC_TEST_DIAGNOSTIC_END"
+          fi
 
           echo "POC_STAGE=store_private_result"
           mkdir -p "/tmp/private-source/$RESULT_DIR"
@@ -126,8 +131,9 @@ jobs:
             exit 1
           fi
           echo "POC_STAGE=push_private_result"
-          if ! git -C /tmp/private-source push origin "HEAD:$REF" >/dev/null 2>&1; then
+          if ! git -C /tmp/private-source push origin "HEAD:$REF" >/tmp/private-push.log 2>&1; then
             echo "POC_FAILURE=PRIVATE_RESULT_PUSH_FAILED"
+            tail -n 20 /tmp/private-push.log
             exit 1
           fi
           if [[ "$TEST_EXIT" -eq 0 ]]; then
