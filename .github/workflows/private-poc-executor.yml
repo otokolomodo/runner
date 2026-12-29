@@ -104,6 +104,7 @@ jobs:
           (cd /tmp/chainlink-evm && go test -count=1 "$TEST_PACKAGE" -run "^$TEST_NAME$") >/tmp/private-poc-test.log 2>&1
           TEST_EXIT=$?
           set -e
+          echo "POC_TEST_EXIT=$TEST_EXIT"
 
           echo "POC_STAGE=store_private_result"
           mkdir -p "/tmp/private-source/$RESULT_DIR"
@@ -129,8 +130,6 @@ jobs:
             echo "POC_FAILURE=PRIVATE_RESULT_PUSH_FAILED"
             exit 1
           fi
-          echo "POC_TEST_EXIT=$TEST_EXIT"
-
           if [[ "$TEST_EXIT" -eq 0 ]]; then
             echo "PRIVATE_POC_RESULT=PASS; full test output committed to the private repository."
           else
